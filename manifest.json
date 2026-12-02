@@ -1,8 +1,8 @@
 {
   "id": "superprod-vim-motions",
   "name": "Keyboard Ergonomics",
-  "version": "0.2.5",
-  "description": "Keyboard-first view/project navigation, schedule sidebar, Inbox, and focused-task focus sessions",
+  "version": "0.2.6",
+  "description": "Search keyboard shortcuts and navigate views, projects, and focus setup by keyboard",
   "manifestVersion": 1,
   "minSupVersion": "14.0.0",
   "hooks": [],

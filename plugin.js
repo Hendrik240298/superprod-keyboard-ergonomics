@@ -8,6 +8,7 @@ const INBOX_SHORTCUT_ID = "go-to-inbox";
 const FOCUS_TASK_SHORTCUT_ID = "start-focused-task-session";
 let disposed = false;
 let cleanupFrameShortcuts = () => {};
+let cleanupShortcutSearch = () => {};
 // Routes are from Super Productivity's hash-based app router.
 const VIEWS = [
   { id: "today", title: "Today", route: "#/tag/TODAY/tasks" },
@@ -502,6 +503,115 @@ PluginAPI.registerShortcut({
   onExec: startFocusedTaskSession,
 });
 
+// Enhance the native sheet in place. Its rendered rows already contain the
+// current bindings, translated action names and enabled plugins' labels.
+function installShortcutSearch() {
+  if (disposed || typeof MutationObserver === "undefined") return;
+  // Older hosts can start uploaded code twice without unloading the first run.
+  const instance = Symbol.for("superprod-vim-motions.shortcut-search");
+  window[instance]?.();
+  const selector =
+    "dialog-keyboard-shortcuts .keyboard-shortcuts-dialog-content";
+  let content = null;
+  let unmount = () => {};
+
+  function scan() {
+    if (content?.isConnected) return;
+    unmount();
+    unmount = () => {};
+    content = document.querySelector(selector);
+    const table = content?.querySelector(".shortcuts-table");
+    const body = table?.tBodies[0];
+    if (!body) {
+      content = null;
+      return;
+    }
+
+    const search = document.createElement("search");
+    search.className = "spvm-shortcut-search";
+    const input = document.createElement("input");
+    input.type = "search";
+    input.setAttribute("aria-label", "Search shortcuts");
+    input.placeholder = "Search shortcuts…";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    search.append(input);
+    content.before(search);
+    const status = document.createElement("div");
+    status.className = "spvm-shortcut-search-status";
+    status.setAttribute("role", "status");
+    content.append(status);
+
+    const scroller = content;
+    function render() {
+      const terms = normalize(input.value.trim()).split(/\s+/).filter(Boolean);
+      let section = null;
+      let matchCount = 0;
+      for (const row of body.rows) {
+        const heading = row.querySelector(".group-heading");
+        if (heading) {
+          section = row;
+          section.hidden = true;
+          continue;
+        }
+        const text = normalize(
+          [
+            section?.textContent,
+            ...Array.from(row.cells, (cell) => cell.textContent),
+          ]
+            .join(" "),
+        );
+        const matches = terms.every((term) => text.includes(term));
+        row.hidden = !matches;
+        if (matches) {
+          matchCount++;
+          if (section) section.hidden = false;
+        }
+      }
+      table.hidden = !!terms.length && !matchCount;
+      const message = table.hidden ? "No matching shortcuts" : "";
+      if (status.textContent !== message) status.textContent = message;
+    }
+
+    input.addEventListener("input", () => {
+      render();
+      scroller.scrollTop = 0;
+    });
+    const rowsObserver = new MutationObserver(render);
+    rowsObserver.observe(body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    render();
+    // Let Material restore focus and handle Escape/Tab. If its normal first
+    // target already got focus, switch it to the search field instead.
+    if (document.activeElement === scroller) {
+      input.focus({ preventScroll: true });
+    }
+    unmount = () => {
+      rowsObserver.disconnect();
+      if (document.activeElement === input && scroller.isConnected) {
+        scroller.focus();
+      }
+      search.remove();
+      status.remove();
+      table.hidden = false;
+      for (const row of body.rows) row.hidden = false;
+    };
+  }
+
+  const observer = new MutationObserver(scan);
+  observer.observe(document.body, { childList: true, subtree: true });
+  cleanupShortcutSearch = window[instance] = function stop() {
+    observer.disconnect();
+    unmount();
+    unmount = () => {};
+    if (window[instance] === stop) delete window[instance];
+  };
+  scan();
+}
+
 // A same-origin Kanban iframe does not bubble keyboard events to the app.
 // Handle only known navigation/companion commands, never replay
 // arbitrary keys into the host or inspect Angular internals.
@@ -676,10 +786,14 @@ async function installFrameShortcuts() {
 }
 
 if (typeof PluginAPI.onReady === "function") {
-  PluginAPI.onReady(installFrameShortcuts);
+  PluginAPI.onReady(() => {
+    installShortcutSearch();
+    return installFrameShortcuts();
+  });
 }
 const cleanup = () => {
   disposed = true;
+  cleanupShortcutSearch();
   cleanupFrameShortcuts();
   closePicker(false);
   document.getElementById(STYLE_ID)?.remove();
