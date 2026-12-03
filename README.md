@@ -8,7 +8,9 @@ This is a small first step toward better keyboard ergonomics—not a Vim emulati
 
 1. [Download `superprod-keyboard-ergonomics.zip` from the latest release](https://github.com/Hendrik240298/superprod-keyboard-ergonomics/releases/latest/download/superprod-keyboard-ergonomics.zip). **Do not unzip it.**
 2. In Super Productivity, open **Settings → Plugins → Choose Plugin File** and upload the ZIP. When upgrading, re-upload the newer ZIP.
-3. In **Settings → Keyboard → Plugin Shortcuts**, assign **Find view or project**, **Toggle schedule sidebar**, **Go to Inbox**, and **Open focus setup for focused task** free key combinations. `Alt+P` for the picker, `Alt+S` for the sidebar, `Alt+I` for Inbox, and `Alt+F` for the task focus session are suggestions *if available on your system*. `Shift+P` is already Super Productivity's default **Create project** shortcut. The app does not allow plugins to pre-assign bindings.
+3. In **Settings → Keyboard Shortcuts → Plugin Shortcuts**, assign keys to the actions you want. Try `Alt+P` for **Find view or project**, `Alt+S` for **Toggle schedule sidebar**, `Alt+I` for **Go to Inbox**, and `Alt+F` for **Open focus setup for focused task**, if those keys are free on your system. `Shift+P` is already Super Productivity's default **Create project** shortcut. The plugin API does not provide default bindings; nothing is assigned until you choose a key.
+
+With Focus Mode enabled, the first visit to a task list with no Focus shortcut assigned shows a one-time **Open Settings** hint. If you've already assigned a key, the hint stays quiet. Upgrading preserves your existing keys.
 
 **Important:** bind the sidebar key to the plugin's **Toggle schedule sidebar**, not the built-in **Go to Schedule** action. The latter navigates to the full page. Make sure the same key is not assigned to both: built-in and plugin actions can both fire. The picker entry **Schedule · View** intentionally opens the full page; it is separate from the sidebar shortcut.
 
@@ -19,6 +21,10 @@ The focused-task session action requires the local **v0.2.3** ZIP (or a newer re
 The internal plugin ID remains `superprod-vim-motions` to preserve existing shortcut assignments when upgrading from the earlier project-picker prototype. The plugin may therefore appear as **Find view or project (superprod-vim-motions)** in keyboard settings.
 
 ## Use
+
+**v0.2.7 — Focus Mode without a mouse.** Enable **Settings → App Features → Focus mode**. In the task list, focus an unfinished task without subtasks and press your assigned **Open focus setup for focused task** key (e.g. `Alt+F`). The native Focus screen opens with **Start focus session** focused; press `Enter` to start. Your existing binding stays assigned. If you enter Focus Mode normally (default `F`) without a task, **Select a task** gets focus instead; type to search, then use the arrow keys and `Enter` to choose.
+
+Use `Tab` / `Shift+Tab` to move between controls, arrow keys in the mode selector, and `Enter` or `Space` to activate buttons. For Countdown or Pomodoro, tab to the clock input, type a duration (e.g. `25m`), and press `Enter` to confirm it before starting. Start hands focus to **Pause session**; pause and resume keep focus on that control. `Esc` leaves the Focus screen and returns to the task list or control you came from; it does not end a running session.
 
 **v0.2.6:** Press `?` (or your configured **Show keyboard shortcut cheat sheet** binding) to open the native shortcuts dialog and start typing. Search by action, key, or section: try `unschedule`, `shift+i`, or `plugin kanban`. Assigned shortcuts for enabled plugins appear under **Plugin Shortcuts**. Clear the query to see everything again, or press `Esc` to close. Search adds no permissions or bindings. For matching dark styling and the full-dialog focus outline, update [Todoist Dark](https://github.com/Hendrik240298/superprod-theme) separately.
 
@@ -31,7 +37,7 @@ The internal plugin ID remains `superprod-vim-motions` to preserve existing shor
 - Archived and menu-hidden projects are excluded; Inbox appears as its own view. Duplicate project names display their IDs. Up to 30 matches are shown—type to narrow a longer list.
 - **Toggle schedule sidebar** clicks the same clock control in Super Productivity's header, opening it when closed and closing it when open. If the button is not present or visible (for example, the feature is disabled or the mobile panel menu is closed), the plugin shows a warning instead of acting on another control.
 - **Go to Inbox** opens Inbox directly without the picker. The sidebar toggle does not change the current route: Today stays Today while its right-hand schedule panel opens or closes.
-- **Open focus setup for focused task** acts on the task row that currently has keyboard focus (including a subtask), not the running task or the task selected in the detail panel. Enable Focus Mode in the app, focus an unfinished task without subtasks, and press your assigned key. This is equivalent to the task context menu's **Focus session**: it starts tracking that task and opens the native focus UI. Finish the app's normal duration/start step there; the shortcut does not automatically start or reset a session timer. Missing focus, hidden/detached rows, completed tasks, parent tasks, and editors/dialogs are rejected with a warning. If tracking switches but focus setup fails, the error explicitly reports that tracking changed.
+- **Open focus setup for focused task** acts on the task row that currently has keyboard focus (including a subtask), not the running task or the task selected in the detail panel. It starts tracking the focused task and opens native setup, but does not automatically start or reset a session timer. It warns if Focus Mode is disabled, no eligible row is focused, or an editor/dialog is in use. If tracking switches but focus setup fails, the error explicitly reports that tracking changed.
 - No tasks or projects are created, edited, or deleted. The focus action can switch the currently tracked task. The plugin makes no network requests.
 
 ## Build from source
@@ -52,11 +58,14 @@ Optional Chromium companion regression (Playwright is test-only, not a runtime d
 
 The shortcut-search smoke test (`python3 tests/shortcut_search.py`, with Python Playwright and Chromium installed) uploads the current Keyboard Ergonomics and companion Kanban ZIPs into a disposable browser profile. Set `SP_WEB_ROOT` to an unmodified Super Productivity web build and optionally `SP_TEST_THEME=1` to also install the companion Todoist Dark CSS (19.2+).
 
+The Focus Mode smoke test (`python3 tests/focus_keyboard.py`, also set `SP_WEB_ROOT`) uploads the ZIP and checks the one-time setup hint, key assignment, task selection, duration entry, starting, pause/resume, and returning focus on exit.
+
 ## Compatibility and limitations
 
 - The shortcut and project lookup use the [documented plugin API](https://github.com/super-productivity/super-productivity/blob/master/docs/plugin-development.md). The picker runs in the host renderer and navigates by setting Super Productivity's current hash routes; its modal DOM and hash navigation are **not** public Plugin API methods. App upgrades could break them.
 - There is no public schedule-sidebar toggle in the plugin API, and the corresponding internal state action is not permitted for plugins. The new shortcut clicks the app's existing `button.e2e-toggle-schedule-day-panel`. That selector is an internal test hook, **not a stable plugin API**. This implementation is desktop-oriented; it does not open the mobile panels menu.
 - The task-session action uses the permitted `dispatchAction` actions `[Task] SetCurrentTask` and `[FocusMode] Show Overlay` (falling back to the older `[FocusMode] Show Focus Overlay` name if rejected). Direct session-start dispatch is not allowed by the app. Task-row lookup uses internal DOM hooks: `task`, `data-task-id` or the legacy `t-` ID, and `isDone`/`hasNoSubTasks` classes. App upgrades could break these. If opening the overlay fails after task tracking starts, tracking may already have switched; the plugin reports an error rather than silently claiming success.
+- Focus Mode keyboard enhancements use the host's internal Focus dialog and control selectors, verified on the 19.3.1 web build. Older versions can still use the focused-task shortcut where supported, but may keep their native tab/focus behavior.
 - The six built-in destinations use routes from the [upstream router](https://github.com/super-productivity/super-productivity/blob/master/src/app/app.routes.ts). If a view is unavailable or disabled in your app, its entry might not lead to useful content.
 - An open app dialog or focused text field can suppress plugin shortcuts. Press your assigned key from a normal app view instead.
 - Shortcut search enhances the native dialog in place using internal DOM selectors (verified on 19.1.0 and 19.3.1WB). It displays what the host lists; unassigned shortcuts and standalone keys handled inside a plugin's own view are not added. In the Kanban board, `?` still opens Kanban's own help.

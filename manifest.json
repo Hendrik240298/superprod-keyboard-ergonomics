@@ -1,8 +1,8 @@
 {
   "id": "superprod-vim-motions",
   "name": "Keyboard Ergonomics",
-  "version": "0.2.6",
-  "description": "Search keyboard shortcuts and navigate views, projects, and focus setup by keyboard",
+  "version": "0.2.7",
+  "description": "Navigate views, projects, and Focus Mode. Assign keys in Settings → Keyboard Shortcuts → Plugin Shortcuts.",
   "manifestVersion": 1,
   "minSupVersion": "14.0.0",
   "hooks": [],

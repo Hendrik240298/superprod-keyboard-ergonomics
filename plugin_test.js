@@ -99,7 +99,7 @@ Deno.test("registers stable navigation and focused-task session actions", () => 
   );
 });
 
-Deno.test("focus shortcut starts the focused leaf task before opening native focus mode", () => {
+Deno.test("focus shortcut starts the focused leaf task before opening native focus mode", async () => {
   const actions = [];
   const local = [];
   const row = {
@@ -128,7 +128,7 @@ Deno.test("focus shortcut starts the focused leaf task before opening native foc
     entry.id === "start-focused-task-session"
   );
   assert(shortcut, "focus shortcut is not registered");
-  shortcut.onExec();
+  await shortcut.onExec();
   assert(
     JSON.stringify(actions) === JSON.stringify([
       { type: "[Task] SetCurrentTask", id: "subtask" },
@@ -152,7 +152,7 @@ for (
     { name: "dispatch API is unavailable", noDispatch: true },
   ]
 ) {
-  Deno.test(`focus shortcut warns without dispatching when ${scenario.name}`, () => {
+  Deno.test(`focus shortcut warns without dispatching when ${scenario.name}`, async () => {
     const actions = [];
     const snacks = [];
     const local = [];
@@ -184,7 +184,8 @@ for (
       api.dispatchAction = (action) => actions.push(action);
     }
     new Function("PluginAPI", "document", "window", source)(api, doc, {});
-    local.find((entry) => entry.id === "start-focused-task-session").onExec();
+    await local.find((entry) => entry.id === "start-focused-task-session")
+      .onExec();
     assert(actions.length === 0, "unsafe task action was dispatched");
     assert(
       snacks.length === 1 && snacks[0].type === "WARNING",
@@ -193,7 +194,7 @@ for (
   });
 }
 
-Deno.test("focus shortcut supports older task rows with only a t-prefixed ID", () => {
+Deno.test("focus shortcut supports older task rows with only a t-prefixed ID", async () => {
   const actions = [];
   const local = [];
   const row = {
@@ -218,11 +219,12 @@ Deno.test("focus shortcut supports older task rows with only a t-prefixed ID", (
     },
     {},
   );
-  local.find((entry) => entry.id === "start-focused-task-session").onExec();
+  await local.find((entry) => entry.id === "start-focused-task-session")
+    .onExec();
   assert(actions[0].id === "old-task", "older row ID was not resolved");
 });
 
-Deno.test("focus shortcut falls back to the legacy allowed focus-overlay action", () => {
+Deno.test("focus shortcut falls back after an async rejection of the modern overlay action", async () => {
   const actions = [];
   const local = [];
   const row = {
@@ -235,7 +237,7 @@ Deno.test("focus shortcut falls back to the legacy allowed focus-overlay action"
   new Function("PluginAPI", "document", "window", source)(
     {
       registerShortcut: (shortcut) => local.push(shortcut),
-      dispatchAction(action) {
+      async dispatchAction(action) {
         if (action.type === "[FocusMode] Show Overlay") {
           throw new Error("action not allowed");
         }
@@ -252,7 +254,8 @@ Deno.test("focus shortcut falls back to the legacy allowed focus-overlay action"
     },
     {},
   );
-  local.find((entry) => entry.id === "start-focused-task-session").onExec();
+  await local.find((entry) => entry.id === "start-focused-task-session")
+    .onExec();
   assert(
     actions.length === 2 &&
       actions[1].type === "[FocusMode] Show Focus Overlay",
@@ -260,7 +263,7 @@ Deno.test("focus shortcut falls back to the legacy allowed focus-overlay action"
   );
 });
 
-Deno.test("focus shortcut reports rejected native actions without throwing", () => {
+Deno.test("focus shortcut reports rejected native actions without throwing", async () => {
   const snacks = [];
   const local = [];
   const row = {
@@ -285,14 +288,15 @@ Deno.test("focus shortcut reports rejected native actions without throwing", () 
     },
     {},
   );
-  local.find((entry) => entry.id === "start-focused-task-session").onExec();
+  await local.find((entry) => entry.id === "start-focused-task-session")
+    .onExec();
   assert(
     snacks.length === 1 && snacks[0].type === "ERROR",
     "missing error notice",
   );
 });
 
-Deno.test("focus setup failure explicitly reports tracking already changed without rollback", () => {
+Deno.test("focus setup failure explicitly reports tracking already changed without rollback", async () => {
   const { doc, original, fakeApi, local, snacks } = pickerFixture();
   const actions = [];
   const row = doc.createElement("task");
@@ -306,7 +310,8 @@ Deno.test("focus setup failure explicitly reports tracking already changed witho
       throw new Error("unsupported overlay");
     }
   };
-  local.find((entry) => entry.id === "start-focused-task-session").onExec();
+  await local.find((entry) => entry.id === "start-focused-task-session")
+    .onExec();
   assert(
     actions.length === 3,
     "must try both overlays and never guess a rollback action",

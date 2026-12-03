@@ -6,9 +6,14 @@ const SHORTCUT_ID = "find-project";
 const SCHEDULE_PANEL_SHORTCUT_ID = "toggle-schedule-day-panel";
 const INBOX_SHORTCUT_ID = "go-to-inbox";
 const FOCUS_TASK_SHORTCUT_ID = "start-focused-task-session";
+const FOCUS_TASK_SHORTCUT_LABEL = "Open focus setup for focused task";
+const FOCUS_TASK_BINDING =
+  `plugin_superprod-vim-motions:${FOCUS_TASK_SHORTCUT_ID}`;
+const FOCUS_SHORTCUT_HINT = "superprod-vim-motions.focus-shortcut-hint-seen";
 let disposed = false;
 let cleanupFrameShortcuts = () => {};
 let cleanupShortcutSearch = () => {};
+let cleanupFocusKeyboard = () => {};
 // Routes are from Super Productivity's hash-based app router.
 const VIEWS = [
   { id: "today", title: "Today", route: "#/tag/TODAY/tasks" },
@@ -149,9 +154,10 @@ async function navigateTo(route) {
   window.location.hash = route;
 }
 
-function startFocusedTaskSession() {
+async function startFocusedTaskSession() {
   const active = document.activeElement;
   if (
+    nativeOverlayOpen() || picker ||
     active?.closest(
       'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="dialog"], mat-dialog-container',
     )
@@ -184,17 +190,32 @@ function startFocusedTaskSession() {
     });
     return;
   }
-  // Same two allowed actions as the native task-menu Focus session entry.
-  // Opening setup does not bypass the app's duration selection/start step.
+  let enabled;
+  try {
+    enabled = (await PluginAPI.getAppState?.())?.globalConfig?.appFeatures
+      ?.isFocusModeEnabled;
+  } catch { /* Older hosts may not expose the feature flag to plugins. */ }
+  if (disposed || document.activeElement !== active || !row.isConnected) return;
+  if (enabled === false) {
+    PluginAPI.showSnack({
+      msg: "Enable Focus Mode in Settings → App Features first",
+      type: "WARNING",
+    });
+    return;
+  }
+  // Use the allowed tracking and overlay actions, not the native quick-start
+  // action. The app still handles the duration selection and timer start.
   let trackingChanged = false;
   try {
-    PluginAPI.dispatchAction({ type: "[Task] SetCurrentTask", id });
+    await PluginAPI.dispatchAction({ type: "[Task] SetCurrentTask", id });
     trackingChanged = true;
     try {
-      PluginAPI.dispatchAction({ type: "[FocusMode] Show Overlay" });
+      await PluginAPI.dispatchAction({ type: "[FocusMode] Show Overlay" });
     } catch {
-      // v14 used this name; the bridge rejects unknown actions synchronously.
-      PluginAPI.dispatchAction({ type: "[FocusMode] Show Focus Overlay" });
+      // v14 used this name; await either kind of bridge rejection.
+      await PluginAPI.dispatchAction({
+        type: "[FocusMode] Show Focus Overlay",
+      });
     }
   } catch {
     PluginAPI.showSnack({
@@ -499,9 +520,142 @@ PluginAPI.registerShortcut({
 
 PluginAPI.registerShortcut({
   id: FOCUS_TASK_SHORTCUT_ID,
-  label: "Open focus setup for focused task",
+  label: FOCUS_TASK_SHORTCUT_LABEL,
   onExec: startFocusedTaskSession,
 });
+
+// Keep native buttons, the CDK Tab trap, and native Escape behavior. Only
+// supply a useful focus target on entry and when a screen removes that target.
+function installFocusKeyboard() {
+  if (disposed || typeof MutationObserver === "undefined") return;
+  const instance = Symbol.for("superprod-vim-motions.focus-keyboard");
+  window[instance]?.();
+  const selector = "focus-mode-overlay .focus-mode-dialog";
+  const entryButton = "focus-button button";
+  const style = document.createElement("style");
+  style.textContent = `
+    ${selector} :is(button, input, textarea, select, a, [tabindex]):focus-visible {
+      outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, var(--c-primary, #526da5));
+      outline-offset: var(--focus-ring-offset, 2px);
+    }
+    ${selector} :is(focus-mode-main, focus-mode-break):has(:focus-visible) {
+      --revealed-opacity: 1;
+    }
+    ${selector} button:focus-visible { opacity: 1; }
+  `;
+  document.head.append(style);
+  let dialog = null;
+  let outsideFocus = document.activeElement;
+  let lastFocus = null;
+  let entering = false;
+  let frame = 0;
+
+  function updateFocus() {
+    frame = 0;
+    if (nativeOverlayOpen() || picker) return;
+    const active = document.activeElement;
+    if (!dialog?.isConnected) {
+      if (active !== document.body) return;
+      const row = outsideFocus?.closest("task");
+      const replacement = row?.id && document.getElementById(row.id);
+      const target = usable(outsideFocus) ? outsideFocus : replacement ||
+        (outsideFocus?.matches(entryButton)
+          ? document.querySelector(entryButton)
+          : null);
+      if (usable(target)) target.focus({ preventScroll: true });
+      return;
+    }
+    if (
+      entering
+        ? dialog.contains(active) && !active.matches(".close-btn")
+        : !lastFocus ||
+          (active !== document.body && active !== lastFocus) ||
+          (active === lastFocus && usable(lastFocus))
+    ) {
+      entering = false;
+      return;
+    }
+
+    const targets = [
+      ".play-button",
+      ".select-task-cta",
+      ".pause-resume-btn",
+      "focus-mode-session-done .btn-wrapper button:last-child",
+      ...(entering ? [".close-btn"] : []),
+    ];
+    for (const target of targets) {
+      const control = dialog.querySelector(target);
+      if (usable(control)) {
+        entering = false;
+        // Avoid refocusing the close control (and processing its own mutation).
+        if (control !== active) control.focus({ preventScroll: true });
+        return;
+      }
+    }
+  }
+
+  function usable(control) {
+    return control?.isConnected && !control.disabled &&
+      control.getClientRects().length &&
+      window.getComputedStyle(control).visibility === "visible";
+  }
+
+  function scan() {
+    const wasOpen = !!dialog;
+    if (!dialog?.isConnected) {
+      dialog = document.querySelector(selector);
+      lastFocus = null;
+      entering = !!dialog;
+    }
+    if ((dialog || wasOpen) && !frame) {
+      frame = requestAnimationFrame(updateFocus);
+    }
+  }
+
+  function rememberFocus(event) {
+    if (event.target.closest?.(selector)) lastFocus = event.target;
+    else if (!dialog && event.target !== document.body) {
+      outsideFocus = event.target;
+    }
+  }
+
+  function closeOnEscape(event) {
+    // Tooltips can consume Escape before the app's document listener. Leave
+    // editors and child dialogs/menus (including the task picker) to the host.
+    if (
+      event.key !== "Escape" || event.defaultPrevented || event.isComposing ||
+      event.repeat || event.shiftKey || event.ctrlKey || event.altKey ||
+      event.metaKey || picker || !dialog?.contains(event.target) ||
+      event.target.closest(
+        'input,textarea,select,[contenteditable],[role="textbox"],focus-mode-task-selector,.notes-and-attachments',
+      ) || nativeOverlayOpen()
+    ) return;
+    const close = dialog.querySelector(".close-btn");
+    if (!usable(close)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close.click();
+  }
+
+  const observer = new MutationObserver(scan);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["disabled"],
+  });
+  document.addEventListener("focusin", rememberFocus);
+  document.addEventListener("keydown", closeOnEscape, true);
+  cleanupFocusKeyboard = window[instance] = function stop() {
+    style.remove();
+    observer.disconnect();
+    cancelAnimationFrame(frame);
+    document.removeEventListener("focusin", rememberFocus);
+    document.removeEventListener("keydown", closeOnEscape, true);
+    if (window[instance] === stop) delete window[instance];
+  };
+  scan();
+}
 
 // Enhance the native sheet in place. Its rendered rows already contain the
 // current bindings, translated action names and enabled plugins' labels.
@@ -641,6 +795,36 @@ function matchesAssignedKey(event, combination, layout) {
   ) && pressed.toLowerCase() === key;
 }
 
+function maybeShowFocusShortcutHint(config) {
+  const hash = window.location.hash;
+  if (
+    config?.appFeatures?.isFocusModeEnabled !== true || !config.keyboard ||
+    config.keyboard[FOCUS_TASK_BINDING] ||
+    !/^#\/(?:(?:tag|project)\/[^/?#]+|active)\/tasks(?:[?#]|$)/.test(hash) ||
+    picker || nativeOverlayOpen() ||
+    document.querySelector("focus-mode-overlay")
+  ) return;
+  // Keep the hint local to this profile. If storage is unavailable, skip it
+  // rather than showing the same message on every view change.
+  try {
+    if (window.localStorage.getItem(FOCUS_SHORTCUT_HINT)) return;
+    window.localStorage.setItem(FOCUS_SHORTCUT_HINT, "1");
+  } catch {
+    return;
+  }
+  PluginAPI.showSnack({
+    msg:
+      `Set up “${FOCUS_TASK_SHORTCUT_LABEL}” in Settings → Keyboard Shortcuts → Plugin Shortcuts. Try Alt+F if it's free.`,
+    type: "INFO",
+    action: {
+      label: "Open Settings",
+      onClick: () => {
+        if (!disposed) return navigateTo("#/config");
+      },
+    },
+  });
+}
+
 async function installFrameShortcuts() {
   if (
     disposed || typeof PluginAPI.getAppState !== "function" ||
@@ -658,10 +842,7 @@ async function installFrameShortcuts() {
       () => toggleScheduleDayPanel(),
     ],
     [`plugin_superprod-vim-motions:${INBOX_SHORTCUT_ID}`, () => goToInbox()],
-    [
-      `plugin_superprod-vim-motions:${FOCUS_TASK_SHORTCUT_ID}`,
-      (frame) => boardCommand(frame, "focus-setup"),
-    ],
+    [FOCUS_TASK_BINDING, (frame) => boardCommand(frame, "focus-setup")],
     [
       "plugin_project-kanban:toggle-project-view",
       (frame) => boardCommand(frame, "list"),
@@ -689,20 +870,24 @@ async function installFrameShortcuts() {
     try {
       nextLayout = await globalThis.navigator?.keyboard?.getLayoutMap();
     } catch { /* Unavailable/denied API: use upstream's code-only fallback. */ }
+    let config;
     try {
       // The documented snapshot API is the available route to keyboard settings.
       // Retain only known binding strings; never retain/log task or note data.
-      const keyboard =
-        (await PluginAPI.getAppState())?.globalConfig?.keyboard || {};
+      config = (await PluginAPI.getAppState())?.globalConfig;
       if (disposed || request !== generation) return;
       layout = nextLayout;
-      assignments = commands.map(([id, action]) => [keyboard[id], action])
+      assignments = commands.map((
+        [id, action],
+      ) => [config?.keyboard?.[id], action])
         .filter(([combination]) =>
           typeof combination === "string" && combination
         );
     } catch {
       if (request === generation) assignments = [];
+      return;
     }
+    maybeShowFocusShortcutHint(config);
   }
   function attach(frame) {
     frames.get(frame)?.();
@@ -787,12 +972,14 @@ async function installFrameShortcuts() {
 
 if (typeof PluginAPI.onReady === "function") {
   PluginAPI.onReady(() => {
+    installFocusKeyboard();
     installShortcutSearch();
     return installFrameShortcuts();
   });
 }
 const cleanup = () => {
   disposed = true;
+  cleanupFocusKeyboard();
   cleanupShortcutSearch();
   cleanupFrameShortcuts();
   closePicker(false);
