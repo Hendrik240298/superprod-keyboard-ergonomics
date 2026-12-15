@@ -314,6 +314,9 @@ function installStyle() {
       background: var(--sidenav-item-active-bg, color-mix(in srgb, currentColor 8%, transparent));
       color: var(--text-color, inherit); box-shadow: inset 3px 0 var(--c-primary, #526da5); }
     #${PICKER_ID} .spvm-hint { margin: 10px 0 0; font-size: .85em; opacity: .8; }
+    search-page .search-results mat-list-item[data-spvm-search-focus]:focus {
+      outline: var(--focus-ring-width, 2px) solid var(--focus-ring-color, var(--c-primary, #526da5));
+      outline-offset: calc(-1 * var(--focus-ring-width, 2px)); }
   `;
   document.head.append(style);
 }
@@ -970,10 +973,137 @@ async function installFrameShortcuts() {
   await refresh();
 }
 
+let cleanupGlobalSearch = () => {};
+function installGlobalSearchKeyboard() {
+  if (disposed || typeof document.addEventListener !== "function") return;
+  const querySelector = ".search-field input[matinput]";
+  const rowSelector = ".search-results mat-list-item";
+  const pending = new WeakMap();
+  let selection;
+  let releaseRow = () => {};
+  function onInput(event) {
+    const target = event.target;
+    const page = target?.closest?.("search-page");
+    if (
+      !page ||
+      !target.matches(`${querySelector}, .include-completed-toggle input`)
+    ) {
+      return;
+    }
+    pending.set(page, {
+      rows: Array.from(page.querySelectorAll(rowSelector)),
+      // The native search debounces for 150 ms. Identical results may reuse
+      // every row, so give those renders a short grace period too.
+      until: performance.now() + 250,
+    });
+  }
+  function focusRow(row, query) {
+    installStyle();
+    releaseRow();
+    selection = { row, value: query.value };
+    // Keep Tab order unchanged; these rows are entered explicitly from Search.
+    const tabindex = row.getAttribute("tabindex");
+    if (tabindex === null) row.setAttribute("tabindex", "-1");
+    row.setAttribute("data-spvm-search-focus", "");
+    const observer = typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver(() => {
+        if (row.isConnected) return;
+        release();
+        if (query.isConnected && document.activeElement === document.body) {
+          query.focus();
+        }
+      });
+    function onBlur(event) {
+      // DOM removal can blur with no target; let the observer recover focus.
+      if (event.relatedTarget || !observer) release();
+    }
+    function release() {
+      observer?.disconnect();
+      row.removeEventListener("blur", onBlur);
+      row.removeAttribute("data-spvm-search-focus");
+      if (tabindex === null) row.removeAttribute("tabindex");
+      selection = undefined;
+      releaseRow = () => {};
+    }
+    releaseRow = release;
+    row.addEventListener("blur", onBlur, { once: true });
+    observer?.observe(document.body, { childList: true, subtree: true });
+    row.focus({ preventScroll: true });
+    row.scrollIntoView?.({ block: "nearest" });
+  }
+  function onKey(event) {
+    if (
+      event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      event.ctrlKey || event.altKey || event.metaKey || event.shiftKey
+    ) return;
+    const target = event.target;
+    const page = target?.closest?.("search-page");
+    const query = page?.querySelector(querySelector);
+    if (!query || (target === query && event.key !== "ArrowDown")) return;
+    if (target !== query && !target.matches(rowSelector)) return;
+    const rendered = Array.from(page.querySelectorAll(rowSelector));
+    const waiting = pending.get(page);
+    if (waiting) {
+      if (
+        performance.now() < waiting.until && event.key !== "Escape" &&
+        rendered.length === waiting.rows.length &&
+        rendered.every((row, i) => row === waiting.rows[i])
+      ) return;
+      if (event.key !== "Escape") pending.delete(page);
+    }
+    // A deleted row's click restores it. Leave that action to its native button.
+    const rows = rendered.filter((row) =>
+      row.getClientRects().length > 0 &&
+      !row.querySelector(".restore-deleted-btn")
+    );
+    const index = rows.indexOf(target);
+    let act;
+    if (target === query && query.value.trim() && rows.length) {
+      act = () => focusRow(rows[0], query);
+    } else if (index >= 0) {
+      switch (event.key) {
+        case "ArrowDown":
+        case "j":
+          act = () =>
+            focusRow(rows[Math.min(rows.length - 1, index + 1)], query);
+          break;
+        case "ArrowUp":
+        case "k":
+          act = () => focusRow(rows[Math.max(0, index - 1)], query);
+          break;
+        case "Enter":
+          act = () => {
+            if (
+              !event.repeat && selection?.row === target &&
+              selection.value === query.value
+            ) target.click();
+          };
+          break;
+        case "Escape":
+          act = () => query.focus();
+          break;
+      }
+    }
+    if (!act) return;
+    event.preventDefault();
+    event.stopPropagation();
+    act();
+  }
+  document.addEventListener("input", onInput, true);
+  document.addEventListener("keydown", onKey, true);
+  cleanupGlobalSearch = () => {
+    document.removeEventListener("input", onInput, true);
+    document.removeEventListener("keydown", onKey, true);
+    releaseRow();
+  };
+}
+
 if (typeof PluginAPI.onReady === "function") {
   PluginAPI.onReady(() => {
     installFocusKeyboard();
     installShortcutSearch();
+    installGlobalSearchKeyboard();
     return installFrameShortcuts();
   });
 }
@@ -981,6 +1111,7 @@ const cleanup = () => {
   disposed = true;
   cleanupFocusKeyboard();
   cleanupShortcutSearch();
+  cleanupGlobalSearch();
   cleanupFrameShortcuts();
   closePicker(false);
   document.getElementById(STYLE_ID)?.remove();

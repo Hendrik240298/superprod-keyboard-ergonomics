@@ -15,6 +15,114 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+Deno.test("global search hands typing off to Vim result navigation and back", () => {
+  const listeners = new Map();
+  const doc = {
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    removeEventListener: (type) => listeners.delete(type),
+    getElementById: () => ({ remove() {} }),
+  };
+  let opened;
+  const page = {
+    querySelector: () => input,
+    querySelectorAll: () => rows,
+  };
+  const element = () => ({
+    closest: (query) => query === "search-page" ? page : null,
+    focus() {
+      doc.activeElement = this;
+    },
+    getAttribute: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+    addEventListener() {},
+    removeEventListener() {},
+    getClientRects: () => [{}],
+  });
+  const input = { ...element(), value: "jack", matches: () => true };
+  const rows = [0, 1, 2].map((index) => ({
+    ...element(),
+    matches: (query) => query === ".search-results mat-list-item",
+    querySelector: () => null,
+    click: () => opened = index,
+  }));
+  const api = { registerShortcut() {} };
+  const { install, clean } = new Function(
+    "PluginAPI",
+    "document",
+    "window",
+    source +
+      "\nreturn { install: installGlobalSearchKeyboard, clean: cleanup };",
+  )(api, doc, {});
+  function key(key, extra = {}) {
+    let consumed = false;
+    listeners.get("keydown")?.({
+      key,
+      target: doc.activeElement,
+      preventDefault: () => consumed = true,
+      stopPropagation() {},
+      ...extra,
+    });
+    return consumed;
+  }
+  install();
+  input.focus();
+  for (const letter of ["j", "k", "Enter", "Tab"]) {
+    assert(!key(letter), `${letter} was intercepted in the search field`);
+  }
+  assert(!key("ArrowDown", { isComposing: true }), "IME input was intercepted");
+  for (
+    const [motion, index] of [
+      ["ArrowDown", 0],
+      ["j", 1],
+      ["ArrowDown", 2],
+      ["j", 2],
+      ["k", 1],
+      ["ArrowUp", 0],
+      ["k", 0],
+    ]
+  ) {
+    assert(
+      key(motion) && doc.activeElement === rows[index],
+      `${motion} did not focus result ${index}`,
+    );
+  }
+  assert(
+    key("Escape") && doc.activeElement === input && input.value === "jack",
+    "Escape did not return to the unchanged query",
+  );
+  key("ArrowDown");
+  key("j");
+  assert(
+    key("Enter", { repeat: true }) && opened === undefined,
+    "Held Enter activated a result",
+  );
+  assert(
+    key("Enter") && opened === 1,
+    "Enter did not open only the focused result",
+  );
+  input.focus();
+  input.value = "changed";
+  listeners.get("input")({ target: input });
+  assert(!key("ArrowDown"), "Down entered rows from the previous query");
+  rows[0] = {
+    ...rows[0],
+    querySelector: (selector) =>
+      selector === ".restore-deleted-btn" ? {} : null,
+  };
+  assert(
+    key("ArrowDown") && doc.activeElement === rows[1],
+    "did not skip the deleted row after the results refreshed",
+  );
+  let wronglyActivated = false;
+  rows[1].click = () => wronglyActivated = true;
+  input.value = "changed again";
+  key("Enter");
+  assert(!wronglyActivated, "Enter activated a result after the query changed");
+  clean();
+  assert(!key("j"), "navigation still intercepts keys after unload");
+});
+
 Deno.test("iframe assignments use host code normalization and exact modifiers", () => {
   const matches = new Function(
     "PluginAPI",

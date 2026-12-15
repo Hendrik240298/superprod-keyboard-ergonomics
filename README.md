@@ -2,7 +2,7 @@
 
 A keyboard-first view and project switcher for [Super Productivity](https://github.com/super-productivity/super-productivity). One user-configurable shortcut opens a searchable picker for **Today, Inbox, Planner, Schedule, Boards, Habits**, and your visible projects. Separate shortcuts toggle the **schedule sidebar** (the clock button in the header), go directly to **Inbox**, and open a **focus session for the keyboard-focused task**. Existing built-in bindings remain unchanged.
 
-This is a small first step toward better keyboard ergonomics—not a Vim emulation layer. It does not intercept `hjkl` or add `g` sequences.
+This adds Vim-style motions where they fit, not a global Vim mode. In native Search, `j` and `k` navigate focused results without intercepting text entry elsewhere.
 
 ## Install
 
@@ -21,6 +21,8 @@ The focused-task session action requires the local **v0.2.3** ZIP (or a newer re
 The internal plugin ID remains `superprod-vim-motions` to preserve existing shortcut assignments when upgrading from the earlier project-picker prototype. The plugin may therefore appear as **Find view or project (superprod-vim-motions)** in keyboard settings.
 
 ## Use
+
+**v0.2.8 — Navigate global Search without a mouse.** Type in Super Productivity’s native Search, then press `↓` to focus the first result. On a result, `j` / `k` or `↓` / `↑` move between rows, `Enter` opens the focused result, and `Esc` returns to the unchanged query. `j` and `k` type normally in the search field; `Tab` keeps its normal behavior. No bindings need to be assigned. For a project in Kanban view, **Project Kanban v0.8.3+** brings the destination card into focus so you can keep using `j` / `k` there.
 
 **v0.2.7 — Focus Mode without a mouse.** Enable **Settings → App Features → Focus mode**. In the task list, focus an unfinished task without subtasks and press your assigned **Open focus setup for focused task** key (e.g. `Alt+F`). The native Focus screen opens with **Start focus session** focused; press `Enter` to start. Your existing binding stays assigned. If you enter Focus Mode normally (default `F`) without a task, **Select a task** gets focus instead; type to search, then use the arrow keys and `Enter` to choose.
 
@@ -60,6 +62,8 @@ The shortcut-search smoke test (`python3 tests/shortcut_search.py`, with Python 
 
 The Focus Mode smoke test (`python3 tests/focus_keyboard.py`, also set `SP_WEB_ROOT`) uploads the ZIP and checks the one-time setup hint, key assignment, task selection, duration entry, starting, pause/resume, and returning focus on exit.
 
+The global Search smoke test (`node tests/global-search.mjs`) uses an unmodified host at `SP_WEB_URL`, the current Keyboard Ergonomics ZIP, and Project Kanban v0.8.3+ (`SP_KANBAN_ZIP` overrides the adjacent project ZIP). It checks native Search, List, and Kanban with real keyboard input in a disposable Chromium profile. Use the same `PLAYWRIGHT_MODULE` setup as the companion regression above.
+
 ## Compatibility and limitations
 
 - The shortcut and project lookup use the [documented plugin API](https://github.com/super-productivity/super-productivity/blob/master/docs/plugin-development.md). The picker runs in the host renderer and navigates by setting Super Productivity's current hash routes; its modal DOM and hash navigation are **not** public Plugin API methods. App upgrades could break them.
@@ -69,6 +73,7 @@ The Focus Mode smoke test (`python3 tests/focus_keyboard.py`, also set `SP_WEB_R
 - The six built-in destinations use routes from the [upstream router](https://github.com/super-productivity/super-productivity/blob/master/src/app/app.routes.ts). If a view is unavailable or disabled in your app, its entry might not lead to useful content.
 - An open app dialog or focused text field can suppress plugin shortcuts. Press your assigned key from a normal app view instead.
 - Shortcut search enhances the native dialog in place using internal DOM selectors (verified on 19.1.0 and 19.3.1WB). It displays what the host lists; unassigned shortcuts and standalone keys handled inside a plugin's own view are not added. In the Kanban board, `?` still opens Kanban's own help.
+- Global Search navigation enhances the native results in place using internal DOM selectors; it does not replace the search engine or its filters. Use the native Restore button for deleted results: Vim motions skip those rows so Enter cannot restore a task by accident. App upgrades could change those selectors.
 - Kanban bridging relies on the host's same-origin `plugin-index iframe[data-plugin-id="project-kanban"]` DOM. It is feature-detected and version-sensitive, not a public shortcut-forwarding API. Without access or keyboard snapshot support, native-host shortcuts remain available outside the iframe. It does not bind keys automatically: unassign conflicting built-in shortcuts, including Create project if you choose `Shift+P`.
 - Automated tests cover ranking, routes, registration, the schedule-button click, focused-task action order and safety guards, legacy compatibility, dispatch failures, and a simulated picker interaction—not an installed desktop app. Try a disposable Super Productivity profile before relying on a new release with important data. If a route or an action stops working after an app update, report your Super Productivity version and the action that failed.
 
